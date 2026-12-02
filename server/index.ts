@@ -1,4 +1,5 @@
 import path from "node:path";
+import http from "node:http";
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
 import express from "express";
@@ -19,6 +20,7 @@ const ai = aiFromEnv();
 if (!ai.enabled) console.warn("ANTHROPIC_API_KEY not set: meal photos get a demo estimate and DEXA PDFs need manual entry.");
 
 const app = createApp(db, ai);
+const server = http.createServer(app);
 
 if (isProd) {
   const dist = path.join(root, "dist");
@@ -27,8 +29,14 @@ if (isProd) {
   app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(dist, "index.html")));
 } else {
   const { createServer } = await import("vite");
-  const vite = await createServer({ root, server: { middlewareMode: true }, appType: "spa" });
+  // Replit opens the app on a *.replit.dev address, which Vite would otherwise block (403),
+  // and hot reload rides on port 5000 instead of opening a second port Replit can't expose.
+  const vite = await createServer({
+    root,
+    appType: "spa",
+    server: { middlewareMode: true, allowedHosts: true, hmr: { server } },
+  });
   app.use(vite.middlewares);
 }
 
-app.listen(port, "0.0.0.0", () => console.log(`SportPerform running on http://localhost:${port}`));
+server.listen(port, "0.0.0.0", () => console.log(`SportPerform running on http://localhost:${port}`));
