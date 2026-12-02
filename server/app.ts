@@ -3,7 +3,7 @@ import cookieParser from "cookie-parser";
 import multer from "multer";
 import { z } from "zod";
 import type { Db } from "./db";
-import type { AiService } from "./ai";
+import type { AiService, SessionExtract } from "./ai";
 import {
   USER_COLUMNS, checkPassword, createSession, hashPassword, loadUser, requirePlayer, requireUser,
   setSessionCookie, SESSION_COOKIE, type User,
@@ -339,6 +339,22 @@ export function createApp(db: Db, ai: AiService) {
     res.status(201).json({ id: await insertSession(req.user!.id, body.data) });
   }));
 
+  // Screenshots of the STATSports app: the AI reads the metrics, the player reviews them in the
+  // session form and saves with POST /sessions. Screenshots are not stored.
+  api.post("/sessions/screenshot", requirePlayer, upload.array("shots", 4), h(async (req, res) => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if (!files.length || !files.every((f) => /^image\/(jpeg|png|webp|gif)$/.test(f.mimetype)))
+      return res.status(400).json({ error: "image_required" });
+    if (!ai.enabled) return res.json({ extracted: null, reason: "ai_disabled" });
+    try {
+      const extracted = await ai.readSessionScreenshots(files.map((f) => ({ data: f.buffer, mediaType: f.mimetype })));
+      res.json(extracted ? { extracted: sanitizeExtract(extracted) } : { extracted: null, reason: "not_a_session" });
+    } catch (e) {
+      console.error("screenshot read failed", e);
+      res.json({ extracted: null, reason: "ai_failed" });
+    }
+  }));
+
   // Import from a GPS export (parsed and confirmed in the app). Skips sessions already stored.
   api.post("/sessions/bulk", requirePlayer, h(async (req, res) => {
     const body = z.array(SessionBody).max(1000).safeParse(req.body?.sessions);
@@ -652,6 +668,31 @@ export function createApp(db: Db, ai: AiService) {
     if (!res.headersSent) res.status(500).json({ error: "server_error" });
   });
   return app;
+}
+
+/** Drops values the AI may misread into impossible ranges, so the form never prefills nonsense. */
+export function sanitizeExtract(x: SessionExtract): SessionExtract {
+  const inRange = (v: number | null, min: number, max: number) => (v != null && Number.isFinite(v) && v >= min && v <= max ? v : null);
+  const int = (v: number | null, min: number, max: number) => {
+    const r = inRange(v, min, max);
+    return r == null ? null : Math.round(r);
+  };
+  return {
+    date: x.date && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? x.date : null,
+    type: x.type === "game" || x.type === "practice" ? x.type : null,
+    duration_min: int(x.duration_min, 1, 600),
+    distance_m: inRange(x.distance_m, 0, 50000),
+    hsr_m: inRange(x.hsr_m, 0, 20000),
+    sprint_distance_m: inRange(x.sprint_distance_m, 0, 10000),
+    sprints: int(x.sprints, 0, 500),
+    accelerations: int(x.accelerations, 0, 1000),
+    decelerations: int(x.decelerations, 0, 1000),
+    max_speed_kmh: inRange(x.max_speed_kmh, 0, 50),
+    hml_distance_m: inRange(x.hml_distance_m, 0, 20000),
+    dsl: inRange(x.dsl, 0, 5000),
+    hr_avg: int(x.hr_avg, 30, 230),
+    hr_max: int(x.hr_max, 30, 240),
+  };
 }
 
 // Optional: turn each report into a GitHub issue (set GITHUB_TOKEN and GITHUB_REPO=owner/name).

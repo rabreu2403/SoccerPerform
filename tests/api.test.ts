@@ -256,3 +256,39 @@ describe("assistant with AI", () => {
     expect(captured.data.hydration).toBeUndefined();
   });
 });
+
+describe("STATSports screenshot import", () => {
+  const extract = {
+    date: "2026-11-30", type: "game" as const, duration_min: 93.6, distance_m: 10432, hsr_m: 812, sprint_distance_m: 240,
+    sprints: 21, accelerations: 44, decelerations: 39, max_speed_kmh: 31.4, hml_distance_m: 1800, dsl: 390, hr_avg: 162, hr_max: 999,
+  };
+
+  it("reads screenshots with the AI and returns values for review without saving", async () => {
+    let received = 0;
+    const ai = { ...demoAi(), enabled: true, readSessionScreenshots: async (imgs: any[]) => ((received = imgs.length), extract) };
+    const a = request.agent(createApp(db, ai));
+    await a.post("/api/auth/register").send({ email: "shots@example.com", password: "senha-segura-1", name: "S", role: "player" });
+    const r = await a.post("/api/sessions/screenshot")
+      .attach("shots", PNG, { filename: "1.png", contentType: "image/png" })
+      .attach("shots", PNG, { filename: "2.png", contentType: "image/png" });
+    expect(received).toBe(2);
+    expect(r.body.extracted).toMatchObject({ date: "2026-11-30", type: "game", duration_min: 94, distance_m: 10432, sprints: 21 });
+    expect(r.body.extracted.hr_max).toBeNull(); // impossible value dropped
+    const pid = (await a.get("/api/me")).body.user.id;
+    expect((await a.get(`/api/players/${pid}/overview`)).body.performance.sessions_28d).toBe(0);
+  });
+
+  it("explains when the images are not a session, AI is off, or input is wrong", async () => {
+    const notSession = request.agent(createApp(db, { ...demoAi(), enabled: true, readSessionScreenshots: async () => null }));
+    await notSession.post("/api/auth/register").send({ email: "shots2@example.com", password: "senha-segura-1", name: "S", role: "player" });
+    expect((await notSession.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).body)
+      .toEqual({ extracted: null, reason: "not_a_session" });
+    expect((await notSession.post("/api/sessions/screenshot").attach("shots", Buffer.from("x"), { filename: "a.txt", contentType: "text/plain" })).status).toBe(400);
+
+    const a = await signup("shots3@example.com", "player");
+    expect((await a.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).body)
+      .toEqual({ extracted: null, reason: "ai_disabled" });
+    const coach = await signup("shots4@example.com", "head_coach");
+    expect((await coach.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).status).toBe(403);
+  });
+});

@@ -200,3 +200,6 @@ h4 { margin: 8px 0 0; font-size: 15px; }
 .table-wrap table { min-width: 420px; }
 .button-link { display: block; text-align: center; padding: 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--brand); text-decoration: none; }
 hr { border: none; border-top: 1px solid var(--line); width: 100%; margin: 4px 0; }
+
+.notice { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--brand-soft); font-size: 14px; }
+.card.review { border-color: var(--brand); }

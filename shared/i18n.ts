@@ -5,6 +5,15 @@ export type Lang = (typeof LANGS)[number];
 type Dict = Record<string, string>;
 
 const pt: Dict = {
+  "shot.button": "Importar prints do STATSports",
+  "shot.hint": "Tire prints das telas da sessão no app STATSports (até 4). A IA lê os números e você confere antes de salvar.",
+  "shot.reading": "Lendo os prints…",
+  "shot.check": "Confira os valores lidos nos prints e corrija o que for preciso antes de salvar.",
+  "shot.check_date": "Confira os valores lidos e ajuste a data da sessão, que não aparece nos prints.",
+  "shot.confirm": "Confirmar e salvar sessão",
+  "shot.disabled": "A leitura de prints precisa da chave da IA no servidor. Preencha os valores abaixo.",
+  "shot.not_session": "Não encontrei dados de sessão nessas imagens. Envie os prints da tela de resumo da sessão.",
+  "shot.failed": "Não consegui ler os prints. Tente de novo ou preencha os valores abaixo.",
   "nav.trends": "Evolução",
   "trends.title": "Evolução das 5 métricas-chave",
   "trends.intro": "Última semana comparada com as 4 semanas anteriores do próprio atleta.",
@@ -122,6 +131,15 @@ const pt: Dict = {
 };
 
 const en: Dict = {
+  "shot.button": "Import STATSports screenshots",
+  "shot.hint": "Take screenshots of the session screens in the STATSports app (up to 4). The AI reads the numbers and you check them before saving.",
+  "shot.reading": "Reading screenshots…",
+  "shot.check": "Check the values read from the screenshots and correct anything before saving.",
+  "shot.check_date": "Check the values and set the session date, which isn't shown in the screenshots.",
+  "shot.confirm": "Confirm and save session",
+  "shot.disabled": "Reading screenshots needs the AI key on the server. Fill in the values below.",
+  "shot.not_session": "No session data found in these images. Send screenshots of the session summary screen.",
+  "shot.failed": "Couldn't read the screenshots. Try again or fill in the values below.",
   "nav.trends": "Trends",
   "trends.title": "Trends in 5 key metrics",
   "trends.intro": "Last week compared with the athlete's own previous 4 weeks.",
@@ -239,6 +257,15 @@ const en: Dict = {
 };
 
 const es: Dict = {
+  "shot.button": "Importar capturas de STATSports",
+  "shot.hint": "Haz capturas de las pantallas de la sesión en la app STATSports (hasta 4). La IA lee los números y tú los revisas antes de guardar.",
+  "shot.reading": "Leyendo las capturas…",
+  "shot.check": "Revisa los valores leídos en las capturas y corrige lo necesario antes de guardar.",
+  "shot.check_date": "Revisa los valores y ajusta la fecha de la sesión, que no aparece en las capturas.",
+  "shot.confirm": "Confirmar y guardar sesión",
+  "shot.disabled": "La lectura de capturas necesita la clave de IA en el servidor. Completa los valores abajo.",
+  "shot.not_session": "No encontré datos de sesión en estas imágenes. Envía capturas de la pantalla de resumen de la sesión.",
+  "shot.failed": "No pude leer las capturas. Inténtalo de nuevo o completa los valores abajo.",
   "nav.trends": "Evolución",
   "trends.title": "Evolución de 5 métricas clave",
   "trends.intro": "Última semana comparada con las 4 semanas anteriores del propio atleta.",
