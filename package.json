@@ -12,7 +12,9 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "migrate": "tsx scripts/migrate.ts",
+    "update": "bash scripts/update.sh"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
