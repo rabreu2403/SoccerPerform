@@ -194,3 +194,65 @@ describe("training load", () => {
     expect((await a.get(`/api/players/${pid}/overview`)).body.performance.acwr).toBe(1);
   });
 });
+
+describe("GPS import, export, trends and assistant", () => {
+  it("imports sessions in bulk without duplicates and exports them as CSV", async () => {
+    const a = await signup("gps@example.com", "player");
+    const sessions = [
+      { date: "2026-11-20", type: "game", duration_min: 90, distance_m: 10200, sprints: 22, hr_max: 196, source: "statsports" },
+      { date: "2026-11-22", type: "practice", duration_min: 60, distance_m: 6000, hml_distance_m: 900, dsl: 180, source: "statsports" },
+    ];
+    expect((await a.post("/api/sessions/bulk").send({ sessions })).body).toEqual({ imported: 2, duplicates: 0 });
+    expect((await a.post("/api/sessions/bulk").send({ sessions })).body).toEqual({ imported: 0, duplicates: 2 });
+    expect((await a.post("/api/sessions/bulk").send({ sessions: [{ date: "x" }] })).status).toBe(400);
+    const csv = await a.get("/api/sessions/export.csv");
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.text.split("\n")[0]).toContain("hml_distance_m");
+    expect(csv.text).toContain("2026-11-20,game,90");
+  });
+
+  it("returns trends with series only at full level", async () => {
+    const p = await signup("trend@example.com", "player", "Trend");
+    const r = await signup("scout@example.com", "recruiter");
+    const pid = (await p.get("/api/me")).body.user.id;
+    const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+    for (const n of [2, 9, 16]) await p.post("/api/sessions").send({ date: day(n), type: "game", duration_min: 90, distance_m: 9000 + n });
+    const own = (await p.get(`/api/players/${pid}/overview`)).body.performance.trends;
+    expect(own.map((t: any) => t.metric)).toEqual(["distance_m", "hsr_m", "sprints", "max_speed_kmh", "hi_efforts"]);
+    expect(own[0].series.length).toBe(3);
+    await p.post("/api/grants").send({ email: "scout@example.com", role: "recruiter", levels: { performance: "summary" } });
+    const seen = (await r.get(`/api/players/${pid}/overview`)).body.performance;
+    expect(seen.trends[0].series).toEqual([]);
+    expect(seen.sessions).toBeUndefined();
+  });
+
+  it("assistant respects authorization and AI availability", async () => {
+    const p = await signup("ask@example.com", "player");
+    const other = await signup("stranger@example.com", "head_coach");
+    const pid = (await p.get("/api/me")).body.user.id;
+    expect((await other.post(`/api/players/${pid}/ask`).send({ question: "how is he?" })).status).toBe(404);
+    expect((await p.post(`/api/players/${pid}/ask`).send({ question: "how am I doing?" })).body).toEqual({ answer: null, reason: "ai_disabled" });
+  });
+});
+
+describe("assistant with AI", () => {
+  it("passes only authorized data and the viewer's language", async () => {
+    let captured: any = null;
+    const ai = { ...demoAi(), enabled: true, ask: async (input: any) => ((captured = input), "ok") };
+    const app2 = createApp(db, ai);
+    const p = request.agent(app2);
+    await p.post("/api/auth/register").send({ email: "aiplayer@example.com", password: "senha-segura-1", name: "AI", role: "player" });
+    await p.post("/api/chat/text").send({ text: "joelho com dor" });
+    const c = request.agent(app2);
+    await c.post("/api/auth/register").send({ email: "aicoach@example.com", password: "senha-segura-1", name: "C", role: "fitness_coach", language: "en" });
+    const pid = (await p.get("/api/me")).body.user.id;
+    await p.post("/api/grants").send({ email: "aicoach@example.com", role: "fitness_coach", levels: { performance: "full" } });
+    const r = await c.post(`/api/players/${pid}/ask`).send({ question: "Is he overloaded?", history: [{ role: "user", text: "hi" }, { role: "assistant", text: "hello" }] });
+    expect(r.body.answer).toBe("ok");
+    expect(captured.language).toBe("en");
+    expect(captured.history).toHaveLength(2);
+    expect(captured.data.performance).toBeDefined();
+    expect(captured.data.notes).toBeUndefined();
+    expect(captured.data.hydration).toBeUndefined();
+  });
+});

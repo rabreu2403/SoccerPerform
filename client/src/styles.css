@@ -180,3 +180,23 @@ h4 { margin: 8px 0 0; font-size: 15px; }
 @media (max-width: 380px) {
   .grid2 { grid-template-columns: 1fr; }
 }
+
+/* v0.2: trends, assistant, import */
+.trend { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.trend-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trend-status { font-size: 13px; font-weight: 600; color: var(--muted); }
+.trend.improving .trend-status, .trend.improving .spark { color: var(--brand); }
+.trend.declining .trend-status, .trend.declining .spark { color: var(--warn); }
+.trend.stable .spark, .trend.not_enough_data .spark { color: var(--muted); }
+.spark { flex-shrink: 0; }
+.risk.high { border-color: var(--warn); }
+.risk.high .stats div:nth-child(2) b { color: var(--warn); }
+.chip-btn { font-size: 13px; padding: 6px 10px; border-radius: 99px; background: var(--brand-soft); border-color: transparent; text-align: left; }
+.ask-form { display: flex; gap: 8px; }
+.ask-form input { flex: 1; }
+.viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px 0; flex-wrap: wrap; }
+.viewer-head h2 { margin: 0; }
+.table-wrap { overflow-x: auto; }
+.table-wrap table { min-width: 420px; }
+.button-link { display: block; text-align: center; padding: 10px; border: 1px solid var(--line); border-radius: 10px; color: var(--brand); text-decoration: none; }
+hr { border: none; border-top: 1px solid var(--line); width: 100%; margin: 4px 0; }

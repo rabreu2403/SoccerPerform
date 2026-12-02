@@ -1,8 +1,8 @@
-# AI Soccer Performance
+# SportPerform
 
-App para jogadores de futebol de base registrarem treinos, jogos, nutrição, hidratação e exames, e compartilharem com treinadores, nutricionista, pais e recrutadores só o que quiserem. Os dados pertencem ao jogador.
+App para jogadores de base registrarem treinos, jogos, nutrição, hidratação e exames, e compartilharem com treinadores, nutricionista, pais e recrutadores só o que quiserem. Os dados pertencem ao jogador.
 
-## O que tem nesta versão (0.1)
+## O que tem nesta versão (0.2)
 
 - Cadastro e login para jogador e para os outros perfis (treinadores, preparador físico, nutricionista, recrutador, pais).
 - Idioma (português, inglês, espanhol), unidades (métrico ou imperial) e formato de data por usuário. Tudo é gravado em métrico e convertido na tela.
@@ -11,9 +11,13 @@ App para jogadores de futebol de base registrarem treinos, jogos, nutrição, hi
   - foto do prato: a IA identifica os alimentos e estima porções, calorias e macros; o jogador ajusta (gramas ou P/M/G, conforme o perfil), remove ou adiciona itens e confirma. Só o jogador corrige uma refeição;
   - anotações livres ("joelho com dor") com etiquetas automáticas (dor, sono, cansaço, humor, treino).
 - Painel do dia: água e macros contra as metas, sessões dos últimos 28 dias com carga (RPE × minutos) e relação aguda/crônica, último DEXA e sugestões simples.
-- Treinos e jogos: entrada manual, com os números do resumo do STATSports quando houver.
+- Treinos e jogos: entrada manual, com os números do resumo do STATSports quando houver, ou importação do CSV.
 - DEXA: envio do PDF, leitura pela IA e confirmação dos valores antes de salvar (ou preenchimento manual).
 - Compartilhamento: convite por e-mail com a matriz de acesso sugerida por perfil (nada, resumo ou completo por categoria), data de expiração opcional, revogação imediata e histórico de quem acessou o quê.
+- Evolução (inspirado no STATSports Sonra Lite): as 5 métricas-chave (distância total, alta velocidade, sprints, velocidade máxima, acelerações + desacelerações) comparando a última semana com as 4 anteriores do próprio atleta, com gráfico das últimas 12 sessões e alerta de pico de carga (aguda/crônica por RPE ou, sem RPE, por distância do GPS).
+- Assistente com IA: o jogador e quem ele autorizou fazem perguntas sobre os dados em português, inglês ou espanhol. O assistente só recebe os dados que aquela pessoa pode ver.
+- 17 métricas por sessão (13 gravadas e 4 calculadas), incluindo distância em sprint, HML, carga de estresse dinâmico (DSL) e frequência cardíaca.
+- Importação do CSV exportado do Sonra ou do Apex, com conferência antes de salvar e sem duplicar sessões; exportação das sessões em CSV a qualquer momento.
 - Botão "Reportar problema ou sugerir" em todas as telas (opcionalmente vira uma issue no GitHub).
 
 Fica para as próximas versões: conexão com Whoop, WhatsApp, relatório semanal com IA, voz, assinaturas Free/Basic/Pro e app nativo iOS/Android.

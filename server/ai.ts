@@ -22,8 +22,17 @@ export interface DexaExtract {
   vat_g: number | null;
   regions: Record<string, { fat_kg: number | null; lean_kg: number | null }>;
 }
+export interface AskInput {
+  data: unknown;
+  question: string;
+  history: Array<{ role: "user" | "assistant"; text: string }>;
+  language: string;
+  viewerRole: string;
+  units: string;
+}
 export interface AiService {
   enabled: boolean;
+  ask(input: AskInput): Promise<string>;
   estimateMeal(image: Buffer, mediaType: string, language: string): Promise<MealEstimate>;
   extractDexa(pdf: Buffer): Promise<DexaExtract | null>;
 }
@@ -93,6 +102,9 @@ export function demoAi(): AiService {
     async extractDexa() {
       return null;
     },
+    async ask() {
+      return "";
+    },
   };
 }
 
@@ -148,6 +160,35 @@ export function claudeAi(apiKey: string, model = process.env.ANTHROPIC_MODEL || 
       });
       if (res.stop_reason === "refusal" || !res.parsed_output) return null;
       return res.parsed_output;
+    },
+    async ask({ data, question, history, language, viewerRole, units }) {
+      const res = await client.beta.messages.create({
+        model,
+        max_tokens: 4000,
+        output_config: { effort: "low" },
+        ...fallback,
+        system:
+          "You are the SportPerform assistant. You explain a youth athlete's performance, training load, recovery, " +
+          "nutrition, hydration and body composition data in plain, encouraging language. " +
+          `The person asking is a ${viewerRole.replace("_", " ")}. Always answer in ${LANG_NAME[language] ?? "English"}, ` +
+          `using ${units} units for display (data is stored in metric). ` +
+          "Use only the JSON data provided; if something is not in it, say it is not available or not shared with this person. " +
+          "Trends compare the last 7 days with the previous 4 weeks of the same athlete. ACWR above 1.5 means a load spike. " +
+          "You give suggestions, never medical diagnoses; for pain or unusual signs, recommend seeing a health professional. " +
+          "Keep answers under 150 words unless asked for detail.",
+        messages: [
+          { role: "user", content: `Athlete data (JSON):\n${JSON.stringify(data)}` },
+          { role: "assistant", content: "Understood. What would you like to know?" },
+          ...history.map((m) => ({ role: m.role, content: m.text })),
+          { role: "user", content: question },
+        ],
+      });
+      if (res.stop_reason === "refusal") return "";
+      return res.content
+        .filter((b): b is Extract<typeof b, { type: "text" }> => b.type === "text")
+        .map((b) => b.text)
+        .join("\n")
+        .trim();
     },
   };
 }
