@@ -3,18 +3,21 @@ import cookieParser from "cookie-parser";
 import multer from "multer";
 import { z } from "zod";
 import type { Db } from "./db";
-import type { AiService } from "./ai";
+import type { AiService, SessionExtract } from "./ai";
 import {
   USER_COLUMNS, checkPassword, createSession, hashPassword, loadUser, requirePlayer, requireUser,
   setSessionCookie, SESSION_COOKIE, type User,
 } from "./auth";
 import { canSeeAnything, logAccess, sharedPlayers, viewerLevels } from "./access";
 import { CATEGORIES, ROLES } from "../shared/sharing";
+import { acuteChronic, computeTrends, metricValue, type SessionRow } from "../shared/metrics";
+import { sessionsToCsv } from "../shared/sessionCsv";
+import type { Levels } from "./access";
 import { parseWater } from "../shared/waterParser";
 import { cleanItem, isValidItem, totals, type FoodItem } from "../shared/nutrition";
 import { tagNote } from "../shared/noteTags";
 
-export const APP_VERSION = "0.1.0";
+export const APP_VERSION = "0.2.0";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
 
@@ -66,7 +69,16 @@ const SessionBody = z.object({
   accelerations: z.number().int().min(0).max(1000).nullable().optional(),
   decelerations: z.number().int().min(0).max(1000).nullable().optional(),
   max_speed_kmh: num(50),
+  sprint_distance_m: num(10000),
+  hml_distance_m: num(20000),
+  dsl: num(5000),
+  hr_avg: z.number().int().min(30).max(230).nullable().optional(),
+  hr_max: z.number().int().min(30).max(240).nullable().optional(),
 });
+const SESSION_FIELDS = [
+  "date", "type", "duration_min", "rpe", "source", "distance_m", "hsr_m", "sprints", "accelerations", "decelerations",
+  "max_speed_kmh", "sprint_distance_m", "hml_distance_m", "dsl", "hr_avg", "hr_max",
+] as const;
 const RegionVal = z.object({ fat_kg: z.number().nullable(), lean_kg: z.number().nullable() });
 const DexaBody = z.object({
   scan_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -311,17 +323,79 @@ export function createApp(db: Db, ai: AiService) {
   }));
 
   // ---------- Training sessions (manual / STATSports summary) ----------
+  async function insertSession(playerId: number, b: z.infer<typeof SessionBody>) {
+    const vals = SESSION_FIELDS.map((f) => (b as Record<string, unknown>)[f] ?? null);
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO training_sessions (player_id, ${SESSION_FIELDS.join(", ")})
+       VALUES ($1, ${SESSION_FIELDS.map((_, i) => `$${i + 2}`).join(", ")}) RETURNING id`,
+      [playerId, ...vals],
+    );
+    return rows[0].id;
+  }
+
   api.post("/sessions", requirePlayer, h(async (req, res) => {
     const body = SessionBody.safeParse(req.body);
     if (!body.success) return res.status(400).json({ error: "invalid_input", details: body.error.issues });
-    const b = body.data;
-    const { rows } = await db.query(
-      `INSERT INTO training_sessions (player_id, date, type, duration_min, rpe, source, distance_m, hsr_m, sprints, accelerations, decelerations, max_speed_kmh)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [req.user!.id, b.date, b.type, b.duration_min, b.rpe ?? null, b.source, b.distance_m ?? null, b.hsr_m ?? null,
-        b.sprints ?? null, b.accelerations ?? null, b.decelerations ?? null, b.max_speed_kmh ?? null],
-    );
-    res.status(201).json({ id: rows[0].id });
+    res.status(201).json({ id: await insertSession(req.user!.id, body.data) });
+  }));
+
+  // Screenshots of the STATSports app: the AI reads the metrics, the player reviews them in the
+  // session form and saves with POST /sessions. Screenshots are not stored.
+  // Sorts recent screenshots or screen-recording frames: which ones are STATSports screens.
+  api.post("/sessions/screenshot/classify", requirePlayer, upload.array("shots", 16), h(async (req, res) => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if (!files.length || !files.every((f) => /^image\/(jpeg|png|webp|gif)$/.test(f.mimetype)))
+      return res.status(400).json({ error: "image_required" });
+    if (!ai.enabled) return res.json({ statsports: null, reason: "ai_disabled" });
+    try {
+      res.json({ statsports: await ai.classifyScreens(files.map((f) => ({ data: f.buffer, mediaType: f.mimetype }))) });
+    } catch (e) {
+      console.error("screen classify failed", e);
+      res.json({ statsports: null, reason: "ai_failed" });
+    }
+  }));
+
+  api.post("/sessions/screenshot", requirePlayer, upload.array("shots", 8), h(async (req, res) => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if (!files.length || !files.every((f) => /^image\/(jpeg|png|webp|gif)$/.test(f.mimetype)))
+      return res.status(400).json({ error: "image_required" });
+    if (!ai.enabled) return res.json({ extracted: null, reason: "ai_disabled" });
+    try {
+      const extracted = await ai.readSessionScreenshots(files.map((f) => ({ data: f.buffer, mediaType: f.mimetype })));
+      res.json(extracted ? { extracted: sanitizeExtract(extracted) } : { extracted: null, reason: "not_a_session" });
+    } catch (e) {
+      console.error("screenshot read failed", e);
+      res.json({ extracted: null, reason: "ai_failed" });
+    }
+  }));
+
+  // Import from a GPS export (parsed and confirmed in the app). Skips sessions already stored.
+  api.post("/sessions/bulk", requirePlayer, h(async (req, res) => {
+    const body = z.array(SessionBody).max(1000).safeParse(req.body?.sessions);
+    if (!body.success) return res.status(400).json({ error: "invalid_input", details: body.error.issues.slice(0, 5) });
+    let imported = 0;
+    let duplicates = 0;
+    for (const s of body.data) {
+      const dup = await db.query(
+        `SELECT 1 FROM training_sessions WHERE player_id = $1 AND date = $2 AND type = $3 AND duration_min = $4
+           AND distance_m IS NOT DISTINCT FROM $5::numeric`,
+        [req.user!.id, s.date, s.type, s.duration_min, s.distance_m ?? null],
+      );
+      if (dup.rows.length) {
+        duplicates++;
+        continue;
+      }
+      await insertSession(req.user!.id, s);
+      imported++;
+    }
+    res.status(201).json({ imported, duplicates });
+  }));
+
+  api.get("/sessions/export.csv", requirePlayer, h(async (req, res) => {
+    const sessions = await loadSessions(req.user!.id);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="sportperform-sessions.csv"`);
+    res.send(sessionsToCsv(sessions));
   }));
 
   api.delete("/sessions/:id", requirePlayer, h(async (req, res) => {
@@ -366,20 +440,42 @@ export function createApp(db: Db, ai: AiService) {
   }));
 
   // ---------- Player data, filtered by the player's authorizations ----------
-  api.get("/players/:id/overview", requireUser, h(async (req, res) => {
-    const playerId = Number(req.params.id);
-    const viewer = req.user!;
-    const levels = await viewerLevels(db, viewer, playerId);
-    if (!canSeeAnything(levels)) return res.status(404).json({ error: "not_found" });
-    const isSelf = viewer.id === playerId;
-    const { start, end } = dayBounds(req);
+  async function loadSessions(playerId: number, sinceDays?: number): Promise<SessionRow[]> {
+    const { rows } = await db.query(
+      `SELECT * FROM training_sessions WHERE player_id = $1 ${sinceDays ? `AND date >= (CURRENT_DATE - ${Number(sinceDays)})` : ""}
+        ORDER BY date DESC, id DESC`,
+      [playerId],
+    );
+    return rows.map((s) => ({
+      id: s.id,
+      date: new Date(s.date).toISOString().slice(0, 10),
+      type: s.type,
+      duration_min: s.duration_min,
+      rpe: s.rpe,
+      source: s.source,
+      distance_m: numOrNull(s.distance_m),
+      hsr_m: numOrNull(s.hsr_m),
+      sprint_distance_m: numOrNull(s.sprint_distance_m),
+      sprints: s.sprints,
+      accelerations: s.accelerations,
+      decelerations: s.decelerations,
+      max_speed_kmh: numOrNull(s.max_speed_kmh),
+      hml_distance_m: numOrNull(s.hml_distance_m),
+      dsl: numOrNull(s.dsl),
+      hr_avg: s.hr_avg,
+      hr_max: s.hr_max,
+      hsr_threshold_kmh: numOrNull(s.hsr_threshold_kmh),
+    }));
+  }
 
+  /** Everything this viewer may see of a player for a day, plus which categories were read. */
+  async function buildPlayerView(viewer: User, playerId: number, levels: Levels, start: Date, end: Date) {
     const pu = await db.query(
       `SELECT u.name, p.* FROM users u JOIN players p ON p.user_id = u.id WHERE u.id = $1`,
       [playerId],
     );
     const p = pu.rows[0];
-    if (!p) return res.status(404).json({ error: "not_found" });
+    if (!p) return null;
     const out: Record<string, unknown> = {
       player: { id: playerId, name: p.name, position: p.position, club: p.club },
       levels,
@@ -417,31 +513,17 @@ export function createApp(db: Db, ai: AiService) {
     }
     if (levels.performance !== "none") {
       seen.push("performance");
-      const r = await db.query(
-        `SELECT * FROM training_sessions WHERE player_id = $1 AND date >= (CURRENT_DATE - 28) ORDER BY date DESC, id DESC`,
-        [playerId],
-      );
-      const sessions = r.rows.map((s) => ({
-        ...s,
-        date: new Date(s.date).toISOString().slice(0, 10),
-        distance_m: numOrNull(s.distance_m),
-        hsr_m: numOrNull(s.hsr_m),
-        max_speed_kmh: numOrNull(s.max_speed_kmh),
-        hsr_threshold_kmh: numOrNull(s.hsr_threshold_kmh),
-        load: s.rpe ? s.rpe * s.duration_min : null,
-      }));
-      const now = Date.now();
-      const sumLoad = (days: number) =>
-        sessions.filter((s) => now - new Date(s.date + "T12:00:00Z").getTime() <= days * 86400000).reduce((a, s) => a + (s.load ?? 0), 0);
-      const acute = sumLoad(7);
-      const chronicWeekly = sumLoad(28) / 4;
-      // The ratio only means something with about 3 weeks of history.
-      const hasHistory = sessions.some((s) => now - new Date(s.date + "T12:00:00Z").getTime() >= 21 * 86400000);
+      const sessions = (await loadSessions(playerId, 35)).map((s) => ({ ...s, load: metricValue(s, "load") }));
+      const ac = acuteChronic(sessions);
+      const recent = sessions.filter((s) => Date.now() - new Date(s.date + "T12:00:00Z").getTime() < 28 * 86400000);
       out.performance = {
-        sessions_28d: sessions.length,
-        load_7d: acute,
-        acwr: hasHistory && chronicWeekly > 0 ? Math.round((acute / chronicWeekly) * 100) / 100 : null,
-        sessions: levels.performance === "full" ? sessions : undefined,
+        sessions_28d: recent.length,
+        load_7d: ac.load_7d,
+        acwr: ac.acwr,
+        risk: ac.risk,
+        load_basis: ac.basis,
+        sessions: levels.performance === "full" ? recent : undefined,
+        trends: computeTrends(sessions).map((t) => (levels.performance === "full" ? t : { ...t, series: [] })),
       };
     }
     if (levels.body !== "none") {
@@ -474,8 +556,57 @@ export function createApp(db: Db, ai: AiService) {
       );
       out.notes = levels.notes === "full" ? r.rows : r.rows.map((n) => ({ at: n.at, tags: n.tags }));
     }
-    if (!isSelf) await logAccess(db, playerId, viewer.id, seen);
-    res.json(out);
+    return { out, seen };
+  }
+
+  async function authorizedView(req: Request, res: Response) {
+    const playerId = Number(req.params.id);
+    const viewer = req.user!;
+    const levels = await viewerLevels(db, viewer, playerId);
+    if (!canSeeAnything(levels)) {
+      res.status(404).json({ error: "not_found" });
+      return null;
+    }
+    const { start, end } = dayBounds(req);
+    const view = await buildPlayerView(viewer, playerId, levels, start, end);
+    if (!view) {
+      res.status(404).json({ error: "not_found" });
+      return null;
+    }
+    if (viewer.id !== playerId) await logAccess(db, playerId, viewer.id, view.seen);
+    return view.out;
+  }
+
+  api.get("/players/:id/overview", requireUser, h(async (req, res) => {
+    const out = await authorizedView(req, res);
+    if (out) res.json(out);
+  }));
+
+  // Conversational assistant: answers in the viewer's language using only data the viewer may see.
+  api.post("/players/:id/ask", requireUser, h(async (req, res) => {
+    const question = String(req.body?.question ?? "").trim().slice(0, 1000);
+    if (!question) return res.status(400).json({ error: "empty" });
+    const history = (Array.isArray(req.body?.history) ? req.body.history : [])
+      .slice(-6)
+      .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && typeof m.text === "string")
+      .map((m: any) => ({ role: m.role as "user" | "assistant", text: String(m.text).slice(0, 2000) }));
+    const out = await authorizedView(req, res);
+    if (!out) return;
+    if (!ai.enabled) return res.json({ answer: null, reason: "ai_disabled" });
+    try {
+      const answer = await ai.ask({
+        data: out,
+        question,
+        history,
+        language: req.user!.language,
+        viewerRole: req.user!.role,
+        units: req.user!.units,
+      });
+      res.json({ answer });
+    } catch (e) {
+      console.error("assistant failed", e);
+      res.status(502).json({ error: "ai_failed" });
+    }
   }));
 
   api.get("/shared-players", requireUser, h(async (req, res) => {
@@ -551,6 +682,31 @@ export function createApp(db: Db, ai: AiService) {
     if (!res.headersSent) res.status(500).json({ error: "server_error" });
   });
   return app;
+}
+
+/** Drops values the AI may misread into impossible ranges, so the form never prefills nonsense. */
+export function sanitizeExtract(x: SessionExtract): SessionExtract {
+  const inRange = (v: number | null, min: number, max: number) => (v != null && Number.isFinite(v) && v >= min && v <= max ? v : null);
+  const int = (v: number | null, min: number, max: number) => {
+    const r = inRange(v, min, max);
+    return r == null ? null : Math.round(r);
+  };
+  return {
+    date: x.date && /^\d{4}-\d{2}-\d{2}$/.test(x.date) ? x.date : null,
+    type: x.type === "game" || x.type === "practice" ? x.type : null,
+    duration_min: int(x.duration_min, 1, 600),
+    distance_m: inRange(x.distance_m, 0, 50000),
+    hsr_m: inRange(x.hsr_m, 0, 20000),
+    sprint_distance_m: inRange(x.sprint_distance_m, 0, 10000),
+    sprints: int(x.sprints, 0, 500),
+    accelerations: int(x.accelerations, 0, 1000),
+    decelerations: int(x.decelerations, 0, 1000),
+    max_speed_kmh: inRange(x.max_speed_kmh, 0, 50),
+    hml_distance_m: inRange(x.hml_distance_m, 0, 20000),
+    dsl: inRange(x.dsl, 0, 5000),
+    hr_avg: int(x.hr_avg, 30, 230),
+    hr_max: int(x.hr_max, 30, 240),
+  };
 }
 
 // Optional: turn each report into a GitHub issue (set GITHUB_TOKEN and GITHUB_REPO=owner/name).
