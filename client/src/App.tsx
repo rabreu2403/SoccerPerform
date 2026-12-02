@@ -9,10 +9,9 @@ import { Share } from "./pages/Share";
 import { Profile } from "./pages/Profile";
 import { Viewer } from "./pages/Viewer";
 import { Feedback } from "./pages/Feedback";
-import { Trends } from "./pages/Trends";
 import { guessLang, type Lang } from "../../shared/i18n";
 
-type Tab = "chat" | "today" | "trends" | "data" | "share" | "profile" | "players";
+type Tab = "chat" | "today" | "data" | "share" | "profile" | "players";
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -51,7 +50,6 @@ export function App() {
     ? [
         ["chat", "💬", t("nav.chat")],
         ["today", "📊", t("nav.today")],
-        ["trends", "📈", t("nav.trends")],
         ["data", "🏃", t("nav.data")],
         ["share", "🔐", t("nav.share")],
         ["profile", "⚙️", t("nav.profile")],
@@ -66,7 +64,7 @@ export function App() {
     <AppCtx.Provider value={{ me, reload, t }}>
       <div className="app">
         <header className="topbar">
-          <span className="brand">⚡ SportPerform</span>
+          <span className="brand">⚽ AI Soccer Performance</span>
           <span className="right">
             <span className="who">{me.user.name}</span>
             <Feedback t={t} page={current} inline />
@@ -75,7 +73,6 @@ export function App() {
         <main className="content">
           {current === "chat" && <Chat />}
           {current === "today" && <Today playerId={me.user.id} />}
-          {current === "trends" && <Trends playerId={me.user.id} />}
           {current === "data" && <Data />}
           {current === "share" && <Share />}
           {current === "profile" && <Profile />}

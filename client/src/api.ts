@@ -32,7 +32,7 @@ export function dayQuery(d = new Date()) {
 }
 
 /** Shrinks a photo before upload (max 1280 px, JPEG). */
-export async function shrinkImage(file: Blob, max = 1280): Promise<Blob> {
+export async function shrinkImage(file: File, max = 1280): Promise<Blob> {
   try {
     const bmp = await createImageBitmap(file);
     const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
