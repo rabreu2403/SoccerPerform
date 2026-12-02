@@ -96,3 +96,25 @@ describe("i18n", () => {
     expect(translate("pt", "chat.water_logged", { amount: "500 ml" })).toBe("500 ml de água registrados");
   });
 });
+
+import { assertAdditive } from "../server/db";
+import { readFileSync } from "node:fs";
+describe("data protection", () => {
+  it("schema.sql only adds tables, columns and indexes", () => {
+    expect(() => assertAdditive(readFileSync("server/schema.sql", "utf8"))).not.toThrow();
+  });
+  it.each([
+    "DROP TABLE meals;",
+    "ALTER TABLE meals DROP COLUMN photo;",
+    "DELETE FROM users;",
+    "TRUNCATE notes;",
+    "UPDATE players SET goal_kcal = 0;",
+    "ALTER TABLE users ALTER COLUMN email TYPE int;",
+    "ALTER TABLE users RENAME TO people;",
+  ])("refuses %s", (sql) => {
+    expect(() => assertAdditive(sql)).toThrow();
+  });
+  it("allows additive changes", () => {
+    expect(() => assertAdditive("CREATE TABLE IF NOT EXISTS x (id int); ALTER TABLE x ADD COLUMN IF NOT EXISTS y text; -- DROP in a comment")).not.toThrow();
+  });
+});

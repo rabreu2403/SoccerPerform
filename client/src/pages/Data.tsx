@@ -1,20 +1,27 @@
 import { useState } from "react";
 import { api } from "../api";
+import { ScreenImport } from "./ScreenImport";
 import { useApp } from "../context";
-import { KM_PER_MILE, toKg, fromKg } from "../../../shared/units";
+import { KM_PER_MILE, toKg, fromKg, formatDate } from "../../../shared/units";
+import { parseSessionCsv } from "../../../shared/sessionCsv";
+import type { SessionRow } from "../../../shared/metrics";
+import { formatMetric } from "./Trends";
 
 const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
 
 export function Data() {
   const { t } = useApp();
-  const [tab, setTab] = useState<"session" | "dexa">("session");
+  const [tab, setTab] = useState<"session" | "import" | "dexa">("session");
   return (
     <div className="page">
       <div className="seg wide">
         <button className={tab === "session" ? "on" : ""} onClick={() => setTab("session")}>🏃 {t("data.sessions")}</button>
+        <button className={tab === "import" ? "on" : ""} onClick={() => setTab("import")}>📥 {t("data.import")}</button>
         <button className={tab === "dexa" ? "on" : ""} onClick={() => setTab("dexa")}>🧬 DEXA</button>
       </div>
-      {tab === "session" ? <SessionForm /> : <DexaForm />}
+      {tab === "session" && <SessionForm />}
+      {tab === "import" && <ImportCsv />}
+      {tab === "dexa" && <DexaForm />}
     </div>
   );
 }
@@ -22,17 +29,46 @@ export function Data() {
 function SessionForm() {
   const { me, t } = useApp();
   const imperial = me.user.units === "imperial";
-  const empty = { date: new Date().toISOString().slice(0, 10), type: "practice", duration_min: "", rpe: "", distance: "", hsr: "", sprints: "", accelerations: "", decelerations: "", max_speed: "" };
+  const empty = { date: new Date().toISOString().slice(0, 10), type: "practice", duration_min: "", rpe: "", distance: "", hsr: "", sprints: "", accelerations: "", decelerations: "", max_speed: "", sprint_distance: "", hml: "", dsl: "", hr_avg: "", hr_max: "" };
   const [f, setF] = useState(empty);
   const [gps, setGps] = useState(false);
   const [msg, setMsg] = useState("");
+  const [fromShot, setFromShot] = useState(false);
+
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+
+  function prefill(x: any) {
+    const s = (v: number | null, conv: (n: number) => number = (n) => n, d = 0) =>
+      v == null ? "" : String(Math.round(conv(v) * 10 ** d) / 10 ** d);
+    const ydConv = (m: number) => (imperial ? m * 1.09361 : m);
+    setF({
+      ...empty,
+      date: x.date ?? empty.date,
+      type: x.type ?? "practice",
+      duration_min: s(x.duration_min),
+      distance: s(x.distance_m, (m) => (imperial ? m / 1000 / KM_PER_MILE : m / 1000), 2),
+      hsr: s(x.hsr_m, ydConv),
+      sprint_distance: s(x.sprint_distance_m, ydConv),
+      hml: s(x.hml_distance_m, ydConv),
+      sprints: s(x.sprints),
+      accelerations: s(x.accelerations),
+      decelerations: s(x.decelerations),
+      max_speed: s(x.max_speed_kmh, (k) => (imperial ? k / KM_PER_MILE : k), 1),
+      dsl: s(x.dsl),
+      hr_avg: s(x.hr_avg),
+      hr_max: s(x.hr_max),
+    });
+    setGps(true);
+    setFromShot(true);
+    setMsg(t(x.date ? "shot.check" : "shot.check_date"));
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     const dist = num(f.distance);
     const hsr = num(f.hsr);
     const speed = num(f.max_speed);
+    const yd = (v: number | null) => (v == null ? null : imperial ? v / 1.09361 : v);
     try {
       await api.send("POST", "/api/sessions", {
         date: f.date,
@@ -41,13 +77,19 @@ function SessionForm() {
         rpe: num(f.rpe),
         source: gps ? "statsports" : "manual",
         distance_m: dist == null ? null : imperial ? dist * KM_PER_MILE * 1000 : dist * 1000,
-        hsr_m: hsr == null ? null : imperial ? hsr * KM_PER_MILE * 1000 : hsr,
+        hsr_m: yd(hsr),
+        sprint_distance_m: yd(num(f.sprint_distance)),
+        hml_distance_m: yd(num(f.hml)),
+        dsl: num(f.dsl),
+        hr_avg: num(f.hr_avg),
+        hr_max: num(f.hr_max),
         sprints: num(f.sprints),
         accelerations: num(f.accelerations),
         decelerations: num(f.decelerations),
         max_speed_kmh: speed == null ? null : imperial ? speed * KM_PER_MILE : speed,
       });
       setF(empty);
+      setFromShot(false);
       setMsg(t("common.saved"));
     } catch {
       setMsg(t("error.invalid_input"));
@@ -55,8 +97,10 @@ function SessionForm() {
   }
 
   return (
-    <form className="card stack" onSubmit={save}>
+    <form className={`card stack ${fromShot ? "review" : ""}`} onSubmit={save}>
       <h3>{t("data.new_session")}</h3>
+      <ScreenImport onRead={prefill} onMessage={(m) => { setFromShot(false); setMsg(m); }} />
+      {fromShot && msg && <p className="notice">{msg}</p>}
       <div className="grid2">
         <label>{t("data.date")}<input type="date" required value={f.date} onChange={set("date")} /></label>
         <label>
@@ -78,17 +122,98 @@ function SessionForm() {
           <p className="hint">{t("data.gps_hint")}</p>
           <div className="grid2">
             <label>{t("data.distance")} ({imperial ? "mi" : "km"})<input inputMode="decimal" value={f.distance} onChange={set("distance")} /></label>
-            <label>{t("data.hsr")} ({imperial ? "mi" : "m"})<input inputMode="decimal" value={f.hsr} onChange={set("hsr")} /></label>
+            <label>{t("data.hsr")} ({imperial ? "yd" : "m"})<input inputMode="decimal" value={f.hsr} onChange={set("hsr")} /></label>
             <label>{t("data.sprints")}<input type="number" min={0} value={f.sprints} onChange={set("sprints")} /></label>
             <label>{t("data.max_speed")} ({imperial ? "mph" : "km/h"})<input inputMode="decimal" value={f.max_speed} onChange={set("max_speed")} /></label>
             <label>{t("data.accelerations")}<input type="number" min={0} value={f.accelerations} onChange={set("accelerations")} /></label>
             <label>{t("data.decelerations")}<input type="number" min={0} value={f.decelerations} onChange={set("decelerations")} /></label>
+            <label>{t("metric.sprint_distance_m")} ({imperial ? "yd" : "m"})<input inputMode="decimal" value={f.sprint_distance} onChange={set("sprint_distance")} /></label>
+            <label>{t("metric.hml_distance_m")} ({imperial ? "yd" : "m"})<input inputMode="decimal" value={f.hml} onChange={set("hml")} /></label>
+            <label>{t("metric.dsl")}<input inputMode="decimal" value={f.dsl} onChange={set("dsl")} /></label>
+            <label>{t("metric.hr_avg")} (bpm)<input type="number" min={30} max={230} value={f.hr_avg} onChange={set("hr_avg")} /></label>
+            <label>{t("metric.hr_max")} (bpm)<input type="number" min={30} max={240} value={f.hr_max} onChange={set("hr_max")} /></label>
           </div>
         </>
       )}
-      {msg && <p className="hint">{msg}</p>}
-      <button className="primary">{t("common.save")}</button>
+      {!fromShot && msg && <p className="hint">{msg}</p>}
+      <button className="primary">{fromShot ? t("shot.confirm") : t("common.save")}</button>
     </form>
+  );
+}
+
+function ImportCsv() {
+  const { me, t } = useApp();
+  const [rows, setRows] = useState<SessionRow[] | null>(null);
+  const [mapped, setMapped] = useState<Record<string, string>>({});
+  const [skipped, setSkipped] = useState(0);
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const units = me.user.units;
+
+  async function read(file: File) {
+    setMsg("");
+    const r = parseSessionCsv(await file.text(), { dayFirst: me.user.date_format !== "MM/DD/YYYY" });
+    setRows(r.rows);
+    setMapped(r.mapped);
+    setSkipped(r.skipped);
+    if (r.rows.length === 0) setMsg(t("import.none"));
+  }
+  async function save() {
+    if (!rows?.length) return;
+    setBusy(true);
+    try {
+      const r = await api.send("POST", "/api/sessions/bulk", { sessions: rows.map((x) => ({ ...x, source: "statsports" })) });
+      setMsg(t("import.done", { n: r.imported, d: r.duplicates }));
+      setRows(null);
+    } catch {
+      setMsg(t("error.invalid_input"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack">
+      <h3>📥 {t("import.title")}</h3>
+      <p className="muted small">{t("import.intro")}</p>
+      <label className="file">
+        📄 {t("import.choose")}
+        <input type="file" accept=".csv,text/csv" hidden onChange={(e) => e.target.files?.[0] && read(e.target.files[0])} />
+      </label>
+      {rows && rows.length > 0 && (
+        <>
+          <p className="small">
+            {t("import.found", { n: rows.length })}
+            {skipped > 0 && ` ${t("import.skipped", { n: skipped })}`}
+          </p>
+          <p className="muted small">{t("import.columns")}: {Object.keys(mapped).map((k) => t(`metric.${k}`)).join(", ")}</p>
+          <div className="table-wrap">
+            <table className="regions">
+              <thead>
+                <tr><th>{t("data.date")}</th><th>{t("data.type")}</th><th>min</th><th>{t("metric.distance_m")}</th><th>{t("metric.sprints")}</th><th>{t("metric.max_speed_kmh")}</th></tr>
+              </thead>
+              <tbody>
+                {rows.slice(0, 20).map((r, i) => (
+                  <tr key={i}>
+                    <td>{formatDate(r.date, me.user.date_format)}</td>
+                    <td>{t(`session.${r.type}`)}</td>
+                    <td>{r.duration_min}</td>
+                    <td>{formatMetric("distance_m", r.distance_m, units)}</td>
+                    <td>{r.sprints ?? "—"}</td>
+                    <td>{formatMetric("max_speed_kmh", r.max_speed_kmh, units)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button className="primary" onClick={save} disabled={busy}>{t("import.confirm", { n: rows.length })}</button>
+        </>
+      )}
+      {msg && <p className="hint">{msg}</p>}
+      <hr />
+      <a className="button-link" href="/api/sessions/export.csv" download>⬇️ {t("export.csv")}</a>
+      <p className="muted small">{t("export.intro")}</p>
+    </section>
   );
 }
 

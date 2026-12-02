@@ -1,6 +1,6 @@
 {
-  "name": "ai-soccer-performance",
-  "version": "0.1.0",
+  "name": "sportperform",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,11 @@
     "start": "NODE_ENV=production tsx server/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "migrate": "tsx scripts/migrate.ts",
+    "atualizar": "node scripts/atualizar.mjs",
+    "backup": "node scripts/backup.js",
+    "verificar": "node scripts/verificar.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",

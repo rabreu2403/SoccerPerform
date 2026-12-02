@@ -1,4 +1,4 @@
--- AI Soccer Performance: database schema (all values stored in metric units)
+-- SportPerform: database schema (all values stored in metric units)
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,
@@ -140,3 +140,11 @@ CREATE TABLE IF NOT EXISTS feedback (
   github_issue_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- v0.2: more GPS metrics (STATSports session summary / Sonra export)
+ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS sprint_distance_m NUMERIC;
+ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS hml_distance_m NUMERIC;
+ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS dsl NUMERIC;
+ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS hr_avg INTEGER;
+ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS hr_max INTEGER;
+ALTER TABLE training_sessions ADD COLUMN IF NOT EXISTS notes TEXT;

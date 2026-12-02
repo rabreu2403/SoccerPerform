@@ -194,3 +194,118 @@ describe("training load", () => {
     expect((await a.get(`/api/players/${pid}/overview`)).body.performance.acwr).toBe(1);
   });
 });
+
+describe("GPS import, export, trends and assistant", () => {
+  it("imports sessions in bulk without duplicates and exports them as CSV", async () => {
+    const a = await signup("gps@example.com", "player");
+    const sessions = [
+      { date: "2026-11-20", type: "game", duration_min: 90, distance_m: 10200, sprints: 22, hr_max: 196, source: "statsports" },
+      { date: "2026-11-22", type: "practice", duration_min: 60, distance_m: 6000, hml_distance_m: 900, dsl: 180, source: "statsports" },
+    ];
+    expect((await a.post("/api/sessions/bulk").send({ sessions })).body).toEqual({ imported: 2, duplicates: 0 });
+    expect((await a.post("/api/sessions/bulk").send({ sessions })).body).toEqual({ imported: 0, duplicates: 2 });
+    expect((await a.post("/api/sessions/bulk").send({ sessions: [{ date: "x" }] })).status).toBe(400);
+    const csv = await a.get("/api/sessions/export.csv");
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.text.split("\n")[0]).toContain("hml_distance_m");
+    expect(csv.text).toContain("2026-11-20,game,90");
+  });
+
+  it("returns trends with series only at full level", async () => {
+    const p = await signup("trend@example.com", "player", "Trend");
+    const r = await signup("scout@example.com", "recruiter");
+    const pid = (await p.get("/api/me")).body.user.id;
+    const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+    for (const n of [2, 9, 16]) await p.post("/api/sessions").send({ date: day(n), type: "game", duration_min: 90, distance_m: 9000 + n });
+    const own = (await p.get(`/api/players/${pid}/overview`)).body.performance.trends;
+    expect(own.map((t: any) => t.metric)).toEqual(["distance_m", "hsr_m", "sprints", "max_speed_kmh", "hi_efforts"]);
+    expect(own[0].series.length).toBe(3);
+    await p.post("/api/grants").send({ email: "scout@example.com", role: "recruiter", levels: { performance: "summary" } });
+    const seen = (await r.get(`/api/players/${pid}/overview`)).body.performance;
+    expect(seen.trends[0].series).toEqual([]);
+    expect(seen.sessions).toBeUndefined();
+  });
+
+  it("assistant respects authorization and AI availability", async () => {
+    const p = await signup("ask@example.com", "player");
+    const other = await signup("stranger@example.com", "head_coach");
+    const pid = (await p.get("/api/me")).body.user.id;
+    expect((await other.post(`/api/players/${pid}/ask`).send({ question: "how is he?" })).status).toBe(404);
+    expect((await p.post(`/api/players/${pid}/ask`).send({ question: "how am I doing?" })).body).toEqual({ answer: null, reason: "ai_disabled" });
+  });
+});
+
+describe("assistant with AI", () => {
+  it("passes only authorized data and the viewer's language", async () => {
+    let captured: any = null;
+    const ai = { ...demoAi(), enabled: true, ask: async (input: any) => ((captured = input), "ok") };
+    const app2 = createApp(db, ai);
+    const p = request.agent(app2);
+    await p.post("/api/auth/register").send({ email: "aiplayer@example.com", password: "senha-segura-1", name: "AI", role: "player" });
+    await p.post("/api/chat/text").send({ text: "joelho com dor" });
+    const c = request.agent(app2);
+    await c.post("/api/auth/register").send({ email: "aicoach@example.com", password: "senha-segura-1", name: "C", role: "fitness_coach", language: "en" });
+    const pid = (await p.get("/api/me")).body.user.id;
+    await p.post("/api/grants").send({ email: "aicoach@example.com", role: "fitness_coach", levels: { performance: "full" } });
+    const r = await c.post(`/api/players/${pid}/ask`).send({ question: "Is he overloaded?", history: [{ role: "user", text: "hi" }, { role: "assistant", text: "hello" }] });
+    expect(r.body.answer).toBe("ok");
+    expect(captured.language).toBe("en");
+    expect(captured.history).toHaveLength(2);
+    expect(captured.data.performance).toBeDefined();
+    expect(captured.data.notes).toBeUndefined();
+    expect(captured.data.hydration).toBeUndefined();
+  });
+});
+
+describe("STATSports screenshot import", () => {
+  const extract = {
+    date: "2026-11-30", type: "game" as const, duration_min: 93.6, distance_m: 10432, hsr_m: 812, sprint_distance_m: 240,
+    sprints: 21, accelerations: 44, decelerations: 39, max_speed_kmh: 31.4, hml_distance_m: 1800, dsl: 390, hr_avg: 162, hr_max: 999,
+  };
+
+  it("reads screenshots with the AI and returns values for review without saving", async () => {
+    let received = 0;
+    const ai = { ...demoAi(), enabled: true, readSessionScreenshots: async (imgs: any[]) => ((received = imgs.length), extract) };
+    const a = request.agent(createApp(db, ai));
+    await a.post("/api/auth/register").send({ email: "shots@example.com", password: "senha-segura-1", name: "S", role: "player" });
+    const r = await a.post("/api/sessions/screenshot")
+      .attach("shots", PNG, { filename: "1.png", contentType: "image/png" })
+      .attach("shots", PNG, { filename: "2.png", contentType: "image/png" });
+    expect(received).toBe(2);
+    expect(r.body.extracted).toMatchObject({ date: "2026-11-30", type: "game", duration_min: 94, distance_m: 10432, sprints: 21 });
+    expect(r.body.extracted.hr_max).toBeNull(); // impossible value dropped
+    const pid = (await a.get("/api/me")).body.user.id;
+    expect((await a.get(`/api/players/${pid}/overview`)).body.performance.sessions_28d).toBe(0);
+  });
+
+  it("explains when the images are not a session, AI is off, or input is wrong", async () => {
+    const notSession = request.agent(createApp(db, { ...demoAi(), enabled: true, readSessionScreenshots: async () => null }));
+    await notSession.post("/api/auth/register").send({ email: "shots2@example.com", password: "senha-segura-1", name: "S", role: "player" });
+    expect((await notSession.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).body)
+      .toEqual({ extracted: null, reason: "not_a_session" });
+    expect((await notSession.post("/api/sessions/screenshot").attach("shots", Buffer.from("x"), { filename: "a.txt", contentType: "text/plain" })).status).toBe(400);
+
+    const a = await signup("shots3@example.com", "player");
+    expect((await a.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).body)
+      .toEqual({ extracted: null, reason: "ai_disabled" });
+    const coach = await signup("shots4@example.com", "head_coach");
+    expect((await coach.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).status).toBe(403);
+  });
+});
+
+describe("sorting screenshots and recording frames", () => {
+  it("flags which images are STATSports screens", async () => {
+    const ai = { ...demoAi(), enabled: true, classifyScreens: async (imgs: any[]) => imgs.map((_: unknown, i: number) => i !== 1) };
+    const a = request.agent(createApp(db, ai));
+    await a.post("/api/auth/register").send({ email: "sort@example.com", password: "senha-segura-1", name: "S", role: "player" });
+    let req = a.post("/api/sessions/screenshot/classify");
+    for (let i = 0; i < 3; i++) req = req.attach("shots", PNG, { filename: `${i}.png`, contentType: "image/png" });
+    expect((await req).body).toEqual({ statsports: [true, false, true] });
+  });
+
+  it("falls back to manual selection without AI", async () => {
+    const a = await signup("sort2@example.com", "player");
+    const r = await a.post("/api/sessions/screenshot/classify").attach("shots", PNG, { filename: "1.png", contentType: "image/png" });
+    expect(r.body).toEqual({ statsports: null, reason: "ai_disabled" });
+  });
+});

@@ -51,7 +51,7 @@ export function Auth({ t, lang, setLang, onDone }: Props) {
             </button>
           ))}
         </div>
-        <h1>⚽ AI Soccer Performance</h1>
+        <h1>⚡ SportPerform</h1>
         <p className="muted">{t("auth.tagline")}</p>
         <form onSubmit={submit} className="stack">
           {mode === "register" && (
