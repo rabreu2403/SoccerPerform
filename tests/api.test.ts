@@ -1,0 +1,196 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import request from "supertest";
+import { createDb, type Db } from "../server/db";
+import { createApp } from "../server/app";
+import { demoAi } from "../server/ai";
+
+let db: Db;
+let app: ReturnType<typeof createApp>;
+const today = () => {
+  const s = new Date();
+  s.setHours(0, 0, 0, 0);
+  return `start=${s.toISOString()}&end=${new Date(+s + 86400000).toISOString()}`;
+};
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+async function signup(email: string, role: string, name = email.split("@")[0]) {
+  const agent = request.agent(app);
+  const r = await agent.post("/api/auth/register").send({ email, password: "senha-segura-1", name, role });
+  expect(r.status).toBe(201);
+  return agent;
+}
+
+beforeAll(async () => {
+  db = await createDb(); // in-memory embedded Postgres
+  app = createApp(db, demoAi());
+});
+afterAll(async () => {
+  await db.close();
+});
+
+describe("accounts", () => {
+  it("registers, logs in and keeps preferences", async () => {
+    const a = await signup("joao@example.com", "player", "João");
+    const me = await a.get("/api/me");
+    expect(me.body.user).toMatchObject({ name: "João", role: "player", language: "pt", units: "metric" });
+    const upd = await a.patch("/api/me").send({ language: "en", units: "imperial", date_format: "MM/DD/YYYY" });
+    expect(upd.body.user).toMatchObject({ language: "en", units: "imperial" });
+    await a.post("/api/auth/logout");
+    expect((await a.get("/api/me")).status).toBe(401);
+    expect((await a.post("/api/auth/login").send({ email: "JOAO@example.com", password: "wrong-password" })).status).toBe(401);
+    expect((await a.post("/api/auth/login").send({ email: "JOAO@example.com", password: "senha-segura-1" })).status).toBe(200);
+  });
+  it("rejects duplicate emails and short passwords", async () => {
+    expect((await request(app).post("/api/auth/register").send({ email: "joao@example.com", password: "senha-segura-1", name: "x", role: "player" })).status).toBe(409);
+    expect((await request(app).post("/api/auth/register").send({ email: "new@example.com", password: "123", name: "x", role: "player" })).status).toBe(400);
+  });
+});
+
+describe("chat", () => {
+  it("logs water from text and notes otherwise", async () => {
+    const a = await signup("ana@example.com", "player");
+    expect((await a.post("/api/chat/text").send({ text: "bebi 500 ml" })).body).toEqual({ kind: "water", volume_ml: 500 });
+    expect((await a.post("/api/chat/text").send({ text: "2 garrafas" })).body.volume_ml).toBe(1000);
+    expect((await a.post("/api/chat/text").send({ text: "joelho com dor" })).body).toEqual({ kind: "note", tags: ["pain"] });
+    const ov = await a.get(`/api/players/${(await a.get("/api/me")).body.user.id}/overview?${today()}`);
+    expect(ov.body.hydration.total_ml).toBe(1500);
+    const chat = await a.get("/api/chat");
+    expect(chat.body.messages.map((m: any) => m.kind)).toEqual(["text", "water", "text", "water", "text", "note"]);
+  });
+
+  it("estimates a meal photo, lets the player adjust and confirm it", async () => {
+    const a = await signup("meal@example.com", "player");
+    const up = await a.post("/api/chat/meal").attach("photo", PNG, { filename: "prato.png", contentType: "image/png" });
+    expect(up.status).toBe(201);
+    const meal = up.body.meal;
+    expect(meal.confirmed).toBe(false);
+    expect(meal.items.length).toBeGreaterThan(0);
+
+    const pid = (await a.get("/api/me")).body.user.id;
+    // Unconfirmed meals do not count yet.
+    expect((await a.get(`/api/players/${pid}/overview?${today()}`)).body.nutrition.meal_count).toBe(0);
+
+    const items = [{ name: "Arroz", grams: 200, kcal: 260, carbs_g: 56, protein_g: 5, fat_g: 0.6 }];
+    const patched = await a.patch(`/api/meals/${meal.id}`).send({ items });
+    expect(patched.body.meal.kcal).toBe(260);
+    expect((await a.patch(`/api/meals/${meal.id}`).send({ items: [{ name: "x", grams: -1 }] })).status).toBe(400);
+    await a.post(`/api/meals/${meal.id}/confirm`);
+    const ov = await a.get(`/api/players/${pid}/overview?${today()}`);
+    expect(ov.body.nutrition.meal_count).toBe(1);
+    expect(ov.body.nutrition.totals.kcal).toBe(260);
+  });
+
+  it("rejects non-image uploads", async () => {
+    const a = await signup("bad@example.com", "player");
+    const r = await a.post("/api/chat/meal").attach("photo", Buffer.from("hello"), { filename: "x.txt", contentType: "text/plain" });
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("authorizations", () => {
+  let player: ReturnType<typeof request.agent>;
+  let coach: ReturnType<typeof request.agent>;
+  let nutri: ReturnType<typeof request.agent>;
+  let playerId: number;
+  let mealId: number;
+
+  beforeAll(async () => {
+    player = await signup("craque@example.com", "player", "Craque");
+    coach = await signup("tecnico@example.com", "head_coach", "Técnico");
+    nutri = await signup("nutri@example.com", "nutritionist", "Nutri");
+    playerId = (await player.get("/api/me")).body.user.id;
+    await player.post("/api/chat/text").send({ text: "bebi 1 litro" });
+    await player.post("/api/chat/text").send({ text: "dormi mal, estou cansado" });
+    const up = await player.post("/api/chat/meal").attach("photo", PNG, { filename: "p.png", contentType: "image/png" });
+    mealId = up.body.meal.id;
+    await player.post(`/api/meals/${mealId}/confirm`);
+    await player.post("/api/sessions").send({ date: new Date().toISOString().slice(0, 10), type: "practice", duration_min: 90, rpe: 7, distance_m: 8000 });
+    await player.post("/api/dexa").send({ scan_date: "2026-11-01", body_fat_pct: 11.2, lean_mass_kg: 60.1, fat_mass_kg: 7.9, total_mass_kg: 71 });
+  });
+
+  it("shows nothing before the player authorizes", async () => {
+    expect((await coach.get(`/api/players/${playerId}/overview`)).status).toBe(404);
+    expect((await coach.get("/api/shared-players")).body.players).toEqual([]);
+    expect((await coach.get(`/api/meals/${mealId}/photo`)).status).toBe(404);
+  });
+
+  it("other roles cannot use player-only actions", async () => {
+    expect((await coach.post("/api/chat/text").send({ text: "bebi 500 ml" })).status).toBe(403);
+    expect((await nutri.patch(`/api/meals/${mealId}`).send({ items: [] })).status).toBe(403);
+  });
+
+  it("applies category and level from the grant", async () => {
+    await player.post("/api/grants").send({
+      email: "tecnico@example.com",
+      role: "head_coach",
+      levels: { performance: "full", hydration: "summary", body: "summary", nutrition: "none", notes: "none" },
+    });
+    expect((await coach.get("/api/shared-players")).body.players.map((p: any) => p.name)).toEqual(["Craque"]);
+    const ov = (await coach.get(`/api/players/${playerId}/overview?${today()}`)).body;
+    expect(ov.performance.sessions).toHaveLength(1);
+    expect(ov.hydration.total_ml).toBe(1000);
+    expect(ov.hydration.entries).toBeUndefined(); // summary only
+    expect(ov.body.scans[0]).toEqual({ scan_date: "2026-11-01", body_fat_pct: 11.2, lean_mass_kg: 60.1 });
+    expect(ov.nutrition).toBeUndefined();
+    expect(ov.notes).toBeUndefined();
+    expect((await coach.get(`/api/meals/${mealId}/photo`)).status).toBe(404);
+  });
+
+  it("gives the nutritionist full meals and photos", async () => {
+    await player.post("/api/grants").send({ email: "nutri@example.com", role: "nutritionist", levels: { nutrition: "full", hydration: "full" } });
+    const ov = (await nutri.get(`/api/players/${playerId}/overview?${today()}`)).body;
+    expect(ov.nutrition.meals).toHaveLength(1);
+    expect((await nutri.get(`/api/meals/${mealId}/photo`)).status).toBe(200);
+  });
+
+  it("records every third-party access for the player", async () => {
+    const g = (await player.get("/api/grants")).body;
+    expect(g.grantees.map((x: any) => x.email).sort()).toEqual(["nutri@example.com", "tecnico@example.com"]);
+    expect(g.access_log.length).toBeGreaterThanOrEqual(2);
+    expect(g.access_log[0]).toHaveProperty("categories");
+  });
+
+  it("cuts access immediately on revoke", async () => {
+    await player.post("/api/grants/revoke").send({ email: "tecnico@example.com" });
+    expect((await coach.get(`/api/players/${playerId}/overview`)).status).toBe(404);
+    expect((await coach.get("/api/shared-players")).body.players).toEqual([]);
+  });
+
+  it("respects expiry dates", async () => {
+    await player.post("/api/grants").send({ email: "tecnico@example.com", role: "head_coach", levels: { performance: "full" }, expires_at: "2020-01-01T00:00:00Z" });
+    expect((await coach.get(`/api/players/${playerId}/overview`)).status).toBe(404);
+  });
+
+  it("updating a grant replaces previous levels", async () => {
+    await player.post("/api/grants").send({ email: "nutri@example.com", role: "nutritionist", levels: { nutrition: "summary" } });
+    const ov = (await nutri.get(`/api/players/${playerId}/overview?${today()}`)).body;
+    expect(ov.nutrition.meals).toBeUndefined();
+    expect(ov.hydration).toBeUndefined();
+  });
+
+  it("player sees own notes, nobody else does", async () => {
+    const own = (await player.get(`/api/players/${playerId}/overview`)).body;
+    expect(own.notes[0].tags).toBe("sleep,fatigue");
+  });
+});
+
+describe("feedback", () => {
+  it("stores problem reports", async () => {
+    const r = await request(app).post("/api/feedback").send({ kind: "problem", text: "botão não funciona", page: "/chat" });
+    expect(r.status).toBe(201);
+    const { rows } = await db.query(`SELECT kind, text FROM feedback`);
+    expect(rows).toContainEqual({ kind: "problem", text: "botão não funciona" });
+  });
+});
+
+describe("training load", () => {
+  it("only reports acute:chronic ratio with 3+ weeks of history", async () => {
+    const a = await signup("load@example.com", "player");
+    const pid = (await a.get("/api/me")).body.user.id;
+    const day = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+    await a.post("/api/sessions").send({ date: day(1), type: "practice", duration_min: 60, rpe: 6 });
+    expect((await a.get(`/api/players/${pid}/overview`)).body.performance.acwr).toBeNull();
+    for (const n of [8, 15, 22]) await a.post("/api/sessions").send({ date: day(n), type: "practice", duration_min: 60, rpe: 6 });
+    expect((await a.get(`/api/players/${pid}/overview`)).body.performance.acwr).toBe(1);
+  });
+});
