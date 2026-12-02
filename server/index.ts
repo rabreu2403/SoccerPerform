@@ -31,4 +31,4 @@ if (isProd) {
   app.use(vite.middlewares);
 }
 
-app.listen(port, "0.0.0.0", () => console.log(`SportPerform running on http://localhost:${port}`));
+app.listen(port, "0.0.0.0", () => console.log(`AI Soccer Performance running on http://localhost:${port}`));

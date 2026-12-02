@@ -99,10 +99,9 @@ export function Today({ playerId, title }: { playerId: number; title?: string })
           <h3>🏃 {t("cat.performance")}</h3>
           <div className="stats">
             <div><b>{performance.sessions_28d}</b><span>{t("today.sessions_28d")}</span></div>
-            <div><b>{performance.load_basis === "distance" ? formatDistance(performance.load_7d, units) : performance.load_7d}</b><span>{t(performance.load_basis === "distance" ? "today.load_7d_distance" : "today.load_7d")}</span></div>
-            <div className={performance.risk === "high" ? "warn" : ""}><b>{performance.acwr ?? "—"}</b><span>{t("today.acwr")}</span></div>
+            <div><b>{performance.load_7d}</b><span>{t("today.load_7d")}</span></div>
+            <div className={performance.acwr > 1.5 ? "warn" : ""}><b>{performance.acwr ?? "—"}</b><span>{t("today.acwr")}</span></div>
           </div>
-          {performance.risk && performance.risk !== "ok" && <p className="small">{t(`risk.${performance.risk}`)}</p>}
           {performance.sessions?.slice(0, 8).map((s: any) => (
             <div key={s.id} className="session-line">
               <span>{formatDate(s.date, date_format)} · {t(`session.${s.type}`)} · {s.duration_min} min{s.rpe ? ` · RPE ${s.rpe}` : ""}</span>

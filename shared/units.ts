@@ -57,7 +57,3 @@ export function formatTime(iso: string | Date, language: string): string {
     minute: "2-digit",
   });
 }
-/** Short distances such as high-speed running: meters or yards. */
-export function formatShortDistance(m: number, units: Units): string {
-  return units === "imperial" ? `${Math.round(m * 1.09361)} yd` : `${Math.round(m)} m`;
-}

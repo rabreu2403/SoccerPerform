@@ -2,13 +2,11 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../context";
 import { Today } from "./Today";
-import { Trends } from "./Trends";
 
 export function Viewer() {
   const { t } = useApp();
   const [players, setPlayers] = useState<any[] | null>(null);
   const [open, setOpen] = useState<any | null>(null);
-  const [view, setView] = useState<"today" | "trends">("today");
 
   useEffect(() => {
     api.get("/api/shared-players").then((r) => setPlayers(r.players));
@@ -18,14 +16,7 @@ export function Viewer() {
     return (
       <div>
         <button className="link back" onClick={() => setOpen(null)}>‹ {t("viewer.back")}</button>
-        <div className="viewer-head">
-          <h2>{open.name}</h2>
-          <div className="seg">
-            <button className={view === "today" ? "on" : ""} onClick={() => setView("today")}>📊 {t("nav.today")}</button>
-            <button className={view === "trends" ? "on" : ""} onClick={() => setView("trends")}>📈 {t("nav.trends")}</button>
-          </div>
-        </div>
-        {view === "today" ? <Today playerId={open.id} /> : <Trends playerId={open.id} />}
+        <Today playerId={open.id} title={open.name} />
       </div>
     );
   return (
