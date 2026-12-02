@@ -341,7 +341,21 @@ export function createApp(db: Db, ai: AiService) {
 
   // Screenshots of the STATSports app: the AI reads the metrics, the player reviews them in the
   // session form and saves with POST /sessions. Screenshots are not stored.
-  api.post("/sessions/screenshot", requirePlayer, upload.array("shots", 4), h(async (req, res) => {
+  // Sorts recent screenshots or screen-recording frames: which ones are STATSports screens.
+  api.post("/sessions/screenshot/classify", requirePlayer, upload.array("shots", 16), h(async (req, res) => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    if (!files.length || !files.every((f) => /^image\/(jpeg|png|webp|gif)$/.test(f.mimetype)))
+      return res.status(400).json({ error: "image_required" });
+    if (!ai.enabled) return res.json({ statsports: null, reason: "ai_disabled" });
+    try {
+      res.json({ statsports: await ai.classifyScreens(files.map((f) => ({ data: f.buffer, mediaType: f.mimetype }))) });
+    } catch (e) {
+      console.error("screen classify failed", e);
+      res.json({ statsports: null, reason: "ai_failed" });
+    }
+  }));
+
+  api.post("/sessions/screenshot", requirePlayer, upload.array("shots", 8), h(async (req, res) => {
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
     if (!files.length || !files.every((f) => /^image\/(jpeg|png|webp|gif)$/.test(f.mimetype)))
       return res.status(400).json({ error: "image_required" });

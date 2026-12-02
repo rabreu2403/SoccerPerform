@@ -50,6 +50,8 @@ export interface AiService {
   enabled: boolean;
   ask(input: AskInput): Promise<string>;
   readSessionScreenshots(images: Array<{ data: Buffer; mediaType: string }>): Promise<SessionExtract | null>;
+  /** For each image: does it show a STATSports app screen with session data? Null when AI is off. */
+  classifyScreens(images: Array<{ data: Buffer; mediaType: string }>): Promise<boolean[] | null>;
   estimateMeal(image: Buffer, mediaType: string, language: string): Promise<MealEstimate>;
   extractDexa(pdf: Buffer): Promise<DexaExtract | null>;
 }
@@ -108,6 +110,10 @@ const SessionShotSchema = z.object({
   hr_max: n,
 });
 
+const ClassifySchema = z.object({
+  images: z.array(z.object({ index: z.number(), is_statsports_session: z.boolean() })),
+});
+
 const DEMO_ITEMS: Record<string, FoodItem[]> = {
   pt: [
     { name: "Arroz branco", grams: 150, kcal: 195, carbs_g: 42, protein_g: 4, fat_g: 0.4 },
@@ -142,6 +148,9 @@ export function demoAi(): AiService {
       return "";
     },
     async readSessionScreenshots() {
+      return null;
+    },
+    async classifyScreens() {
       return null;
     },
   };
@@ -232,6 +241,37 @@ export function claudeAi(apiKey: string, model = process.env.ANTHROPIC_MODEL || 
       if (res.stop_reason === "refusal" || !out || !out.is_session_summary) return null;
       const { is_session_summary: _ok, ...fields } = out;
       return fields;
+    },
+    async classifyScreens(images) {
+      const res = await client.beta.messages.parse({
+        model,
+        max_tokens: 2000,
+        output_config: { effort: "low", format: betaZodOutputFormat(ClassifySchema) },
+        ...fallback,
+        system:
+          "You sort phone screenshots and screen-recording frames. For each numbered image, answer whether it shows a " +
+          "STATSports app screen (Apex / Academy / Sonra player app) with training or match data, such as distance, " +
+          "speed, sprints, high speed running, accelerations, heart rate, session summary or charts. Login screens, " +
+          "menus without numbers, other apps, photos and blurred transition frames are false.",
+        messages: [
+          {
+            role: "user",
+            content: [
+              ...images.flatMap((img, i) => [
+                { type: "text" as const, text: `Image ${i}:` },
+                {
+                  type: "image" as const,
+                  source: { type: "base64" as const, media_type: img.mediaType as "image/jpeg", data: img.data.toString("base64") },
+                },
+              ]),
+              { type: "text" as const, text: `Classify all ${images.length} images.` },
+            ],
+          },
+        ],
+      });
+      const out = res.parsed_output;
+      if (res.stop_reason === "refusal" || !out) return images.map(() => false);
+      return images.map((_, i) => out.images.find((x) => x.index === i)?.is_statsports_session ?? false);
     },
     async ask({ data, question, history, language, viewerRole, units }) {
       const res = await client.beta.messages.create({

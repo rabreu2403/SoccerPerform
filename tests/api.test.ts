@@ -292,3 +292,20 @@ describe("STATSports screenshot import", () => {
     expect((await coach.post("/api/sessions/screenshot").attach("shots", PNG, { filename: "1.png", contentType: "image/png" })).status).toBe(403);
   });
 });
+
+describe("sorting screenshots and recording frames", () => {
+  it("flags which images are STATSports screens", async () => {
+    const ai = { ...demoAi(), enabled: true, classifyScreens: async (imgs: any[]) => imgs.map((_: unknown, i: number) => i !== 1) };
+    const a = request.agent(createApp(db, ai));
+    await a.post("/api/auth/register").send({ email: "sort@example.com", password: "senha-segura-1", name: "S", role: "player" });
+    let req = a.post("/api/sessions/screenshot/classify");
+    for (let i = 0; i < 3; i++) req = req.attach("shots", PNG, { filename: `${i}.png`, contentType: "image/png" });
+    expect((await req).body).toEqual({ statsports: [true, false, true] });
+  });
+
+  it("falls back to manual selection without AI", async () => {
+    const a = await signup("sort2@example.com", "player");
+    const r = await a.post("/api/sessions/screenshot/classify").attach("shots", PNG, { filename: "1.png", contentType: "image/png" });
+    expect(r.body).toEqual({ statsports: null, reason: "ai_disabled" });
+  });
+});

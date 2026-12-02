@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, shrinkImage } from "../api";
+import { api } from "../api";
+import { ScreenImport } from "./ScreenImport";
 import { useApp } from "../context";
 import { KM_PER_MILE, toKg, fromKg, formatDate } from "../../../shared/units";
 import { parseSessionCsv } from "../../../shared/sessionCsv";
@@ -32,53 +33,35 @@ function SessionForm() {
   const [f, setF] = useState(empty);
   const [gps, setGps] = useState(false);
   const [msg, setMsg] = useState("");
-  const [reading, setReading] = useState(false);
   const [fromShot, setFromShot] = useState(false);
 
-  async function readShots(files: FileList) {
-    const list = Array.from(files).slice(0, 4);
-    if (!list.length) return;
-    setReading(true);
-    setMsg("");
-    try {
-      const form = new FormData();
-      for (const file of list) form.append("shots", await shrinkImage(file, 1600), "shot.jpg");
-      const r = await api.upload<{ extracted: any; reason?: string }>("/api/sessions/screenshot", form);
-      const x = r.extracted;
-      if (!x) {
-        setMsg(t(r.reason === "ai_disabled" ? "shot.disabled" : r.reason === "not_a_session" ? "shot.not_session" : "shot.failed"));
-        return;
-      }
-      const s = (v: number | null, conv: (n: number) => number = (n) => n, d = 0) =>
-        v == null ? "" : String(Math.round(conv(v) * 10 ** d) / 10 ** d);
-      const ydConv = (m: number) => (imperial ? m * 1.09361 : m);
-      setF({
-        ...empty,
-        date: x.date ?? empty.date,
-        type: x.type ?? "practice",
-        duration_min: s(x.duration_min),
-        distance: s(x.distance_m, (m) => (imperial ? m / 1000 / KM_PER_MILE : m / 1000), 2),
-        hsr: s(x.hsr_m, ydConv),
-        sprint_distance: s(x.sprint_distance_m, ydConv),
-        hml: s(x.hml_distance_m, ydConv),
-        sprints: s(x.sprints),
-        accelerations: s(x.accelerations),
-        decelerations: s(x.decelerations),
-        max_speed: s(x.max_speed_kmh, (k) => (imperial ? k / KM_PER_MILE : k), 1),
-        dsl: s(x.dsl),
-        hr_avg: s(x.hr_avg),
-        hr_max: s(x.hr_max),
-      });
-      setGps(true);
-      setFromShot(true);
-      setMsg(t(x.date ? "shot.check" : "shot.check_date"));
-    } catch {
-      setMsg(t("shot.failed"));
-    } finally {
-      setReading(false);
-    }
-  }
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
+
+  function prefill(x: any) {
+    const s = (v: number | null, conv: (n: number) => number = (n) => n, d = 0) =>
+      v == null ? "" : String(Math.round(conv(v) * 10 ** d) / 10 ** d);
+    const ydConv = (m: number) => (imperial ? m * 1.09361 : m);
+    setF({
+      ...empty,
+      date: x.date ?? empty.date,
+      type: x.type ?? "practice",
+      duration_min: s(x.duration_min),
+      distance: s(x.distance_m, (m) => (imperial ? m / 1000 / KM_PER_MILE : m / 1000), 2),
+      hsr: s(x.hsr_m, ydConv),
+      sprint_distance: s(x.sprint_distance_m, ydConv),
+      hml: s(x.hml_distance_m, ydConv),
+      sprints: s(x.sprints),
+      accelerations: s(x.accelerations),
+      decelerations: s(x.decelerations),
+      max_speed: s(x.max_speed_kmh, (k) => (imperial ? k / KM_PER_MILE : k), 1),
+      dsl: s(x.dsl),
+      hr_avg: s(x.hr_avg),
+      hr_max: s(x.hr_max),
+    });
+    setGps(true);
+    setFromShot(true);
+    setMsg(t(x.date ? "shot.check" : "shot.check_date"));
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -116,11 +99,7 @@ function SessionForm() {
   return (
     <form className={`card stack ${fromShot ? "review" : ""}`} onSubmit={save}>
       <h3>{t("data.new_session")}</h3>
-      <label className="file">
-        {reading ? t("shot.reading") : `📷 ${t("shot.button")}`}
-        <input type="file" accept="image/*" multiple hidden disabled={reading} onChange={(e) => e.target.files && readShots(e.target.files)} />
-      </label>
-      <p className="hint">{t("shot.hint")}</p>
+      <ScreenImport onRead={prefill} onMessage={(m) => { setFromShot(false); setMsg(m); }} />
       {fromShot && msg && <p className="notice">{msg}</p>}
       <div className="grid2">
         <label>{t("data.date")}<input type="date" required value={f.date} onChange={set("date")} /></label>
