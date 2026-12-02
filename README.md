@@ -33,19 +33,48 @@ Fica para as próximas versões: conexão com Whoop, WhatsApp, relatório semana
 
 Se `DATABASE_URL` não existir, o modo de desenvolvimento usa um banco embutido na pasta `.data` (bom para testar, não para usuários reais). Em produção o app se recusa a iniciar sem `DATABASE_URL`, para não perder dados.
 
-## Atualizar o Replit depois de uma mudança
+## Atualizar no Replit
 
-Depois que um pull request for aceito (merge) no GitHub, abra o **Shell** do Replit e rode:
+Depois que um pull request for aceito (merge) no GitHub, abra **Tools → Shell** no Replit e rode:
 
-```bash
-bash scripts/update.sh
+```
+npm run atualizar
 ```
 
-O script baixa a versão nova do GitHub, instala as dependências se mudaram, roda os testes, atualiza o banco de dados e gera a versão de produção. No fim, clique em **Stop** e **Run**. Se o app estiver publicado, clique em **Redeploy** na aba Deploy.
+Cada passo aparece na tela e fica registrado em `logs/atualizar-<data>.log`:
 
-Opções: `--skip-tests` (mais rápido) e `--branch NOME` (testar outra branch antes do merge).
+1. **Verificações** (Git e banco).
+2. **Backup do banco** em `backups/` (`pg_dump`; ficam as 5 cópias mais recentes). Para fazer um a qualquer momento: `npm run backup`.
+3. **Alterações locais**: se alguém editou arquivos no Replit, eles são salvos num `.patch` em `backups/` antes de serem substituídos.
+4. **Versão nova do GitHub** (`git fetch` + `git reset --hard origin/main`) e dependências (`npm ci`, só quando mudam).
+5. **Verificação de tipos e testes.**
+6. **Migração do banco**, conferindo depois que todas as tabelas existem.
+7. **Versão de produção** (`npm run build`).
 
-Na primeira vez, o script ainda não existe no Replit: rode `git pull origin main` uma vez (ou use o botão **Pull** na aba Git) e depois use o script.
+**Se qualquer passo a partir do 4 falhar, o código volta sozinho para a versão anterior** e o app continua como estava. A tela mostra o motivo e o caminho do log.
+
+Depois de terminar:
+
+1. Clique em **Stop** e depois em **Run**. Sem reiniciar, o servidor continua com o código antigo.
+2. Rode `npm run verificar`. Ele espera o app subir e confirma que a versão no ar é a nova (e que o banco responde).
+3. Se o app estiver publicado, clique em **Republish** (veja abaixo).
+
+Opções: `npm run atualizar -- --rapido` (pula os testes), `-- --branch NOME` (testar outra branch antes do merge), `-- --backup-obrigatorio` (para se o backup falhar).
+
+Na primeira vez o comando ainda não existe no Replit: rode `git pull origin main` uma vez (ou o botão **Pull** na aba Git) e depois use `npm run atualizar`.
+
+### Seus dados ficam protegidos
+
+- **O banco não é apagado.** A atualização só troca o código. Secrets e `.env` não são tocados.
+- **Migrações só acrescentam.** O `server/schema.sql` roda a cada inicialização e só cria o que ainda não existe. Se alguém colocar ali `DROP`, `DELETE`, `TRUNCATE`, `UPDATE`, `RENAME` ou mudança de coluna, o app se recusa a iniciar e um teste automático falha.
+- **Restaurar um backup** (só em emergência; substitui o conteúdo atual do banco): `pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" backups/NOME-DO-ARQUIVO.dump`
+
+### Publicar (Republish) sem apagar dados de produção
+
+- Antes de publicar, rode `npm run migrate` (o `npm run atualizar` já faz isso), para o banco de desenvolvimento ter todas as tabelas.
+- Na tela de publicação, leia o SQL proposto. **Se aparecer `DROP`, cancele** e rode `npm run migrate` de novo.
+- **Nunca escolha "Copy your development database"**: ela troca os dados de produção pelos de desenvolvimento.
+- O app publicado cria sozinho o que faltar ao iniciar.
 
 ## Rodar no computador
 

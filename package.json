@@ -14,7 +14,9 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
     "migrate": "tsx scripts/migrate.ts",
-    "update": "bash scripts/update.sh"
+    "atualizar": "node scripts/atualizar.mjs",
+    "backup": "node scripts/backup.js",
+    "verificar": "node scripts/verificar.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
