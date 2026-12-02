@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import express, { type NextFunction, type Request, type Response } from "express";
 import cookieParser from "cookie-parser";
 import multer from "multer";
@@ -18,6 +19,14 @@ import { cleanItem, isValidItem, totals, type FoodItem } from "../shared/nutriti
 import { tagNote } from "../shared/noteTags";
 
 export const APP_VERSION = "0.2.0";
+/** Git commit the server started from, so "npm run verificar" can tell an old process from a new one. */
+export const COMMIT = (() => {
+  try {
+    return execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  } catch {
+    return process.env.REPL_DEPLOYMENT_COMMIT ?? "desconhecido";
+  }
+})();
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 12 * 1024 * 1024 } });
 
@@ -141,9 +150,15 @@ export function createApp(db: Db, ai: AiService) {
 
   const api = express.Router();
 
-  api.get("/health", (_req, res) => {
-    res.json({ ok: true, version: APP_VERSION, ai: ai.enabled });
-  });
+  api.get("/health", h(async (_req, res) => {
+    let dbOk = "ok";
+    try {
+      await db.query("SELECT 1");
+    } catch {
+      dbOk = "erro";
+    }
+    res.status(dbOk === "ok" ? 200 : 503).json({ ok: dbOk === "ok", version: APP_VERSION, commit: COMMIT, ai: ai.enabled, db: dbOk });
+  }));
 
   // ---------- Accounts ----------
   api.post("/auth/register", h(async (req, res) => {

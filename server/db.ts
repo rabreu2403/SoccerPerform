@@ -14,6 +14,25 @@ export interface Db {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA = readFileSync(path.join(here, "schema.sql"), "utf8");
 
+export const EXPECTED_TABLES = [
+  "users", "sessions", "players", "grants", "access_log", "hydration", "meals", "notes",
+  "chat_messages", "training_sessions", "dexa_scans", "feedback",
+];
+
+/**
+ * Migrations may only add things. Anything that can delete or rewrite player data is refused,
+ * so an update can never wipe data by accident.
+ */
+export function assertAdditive(sql: string) {
+  const code = sql.replace(/--.*$/gm, "").replace(/\bON\s+(DELETE|UPDATE)\b/gi, "");
+  const bad = [
+    /\bDROP\b/i, /\bDELETE\b/i, /\bTRUNCATE\b/i, /\bUPDATE\b/i,
+    /\bALTER\s+COLUMN\b/i, /\bRENAME\b/i, /\bALTER\s+TABLE\s+\w+\s+(?!ADD\b)/i,
+  ].find((re) => re.test(code));
+  if (bad) throw new Error(`schema.sql has a destructive statement (${bad}). Migrations may only add tables, columns and indexes.`);
+}
+assertAdditive(SCHEMA);
+
 export async function createDb(opts: { url?: string; dataDir?: string } = {}): Promise<Db> {
   let db: Db;
   if (opts.url) {
