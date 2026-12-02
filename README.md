@@ -33,6 +33,20 @@ Fica para as próximas versões: conexão com Whoop, WhatsApp, relatório semana
 
 Se `DATABASE_URL` não existir, o modo de desenvolvimento usa um banco embutido na pasta `.data` (bom para testar, não para usuários reais). Em produção o app se recusa a iniciar sem `DATABASE_URL`, para não perder dados.
 
+## Atualizar o Replit depois de uma mudança
+
+Depois que um pull request for aceito (merge) no GitHub, abra o **Shell** do Replit e rode:
+
+```bash
+bash scripts/update.sh
+```
+
+O script baixa a versão nova do GitHub, instala as dependências se mudaram, roda os testes, atualiza o banco de dados e gera a versão de produção. No fim, clique em **Stop** e **Run**. Se o app estiver publicado, clique em **Redeploy** na aba Deploy.
+
+Opções: `--skip-tests` (mais rápido) e `--branch NOME` (testar outra branch antes do merge).
+
+Na primeira vez, o script ainda não existe no Replit: rode `git pull origin main` uma vez (ou use o botão **Pull** na aba Git) e depois use o script.
+
 ## Rodar no computador
 
 Requer Node.js 22.
