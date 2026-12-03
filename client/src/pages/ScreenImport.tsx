@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, shrinkImage } from "../api";
 import { useApp } from "../context";
 
@@ -28,7 +28,7 @@ function fingerprint(ctx: CanvasRenderingContext2D, w: number, h: number): numbe
 const diff = (a: number[], b: number[]) => a.reduce((s, v, i) => s + Math.abs(v - b[i]), 0) / a.length;
 
 /** Pulls distinct frames (about one per second) from a screen recording. */
-export async function framesFromVideo(file: File, onProgress?: (pct: number) => void): Promise<Blob[]> {
+export async function framesFromVideo(file: Blob, onProgress?: (pct: number) => void): Promise<Blob[]> {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
@@ -39,7 +39,12 @@ export async function framesFromVideo(file: File, onProgress?: (pct: number) => 
     video.onloadeddata = () => res();
     video.onerror = () => rej(new Error("video"));
   });
-  const duration = Math.min(video.duration || 0, 180);
+  // Recordings made in the browser (webm) report an unknown length until you seek to the end.
+  if (!Number.isFinite(video.duration)) {
+    video.currentTime = 1e9;
+    await new Promise<void>((res) => (video.onseeked = () => res()));
+  }
+  const duration = Math.min(Number.isFinite(video.duration) ? video.duration : 0, 180);
   const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(video.videoWidth * scale);
@@ -72,6 +77,12 @@ export function ScreenImport({ onRead, onMessage }: { onRead: (extracted: any) =
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [guide, setGuide] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const recorder = useRef<MediaRecorder | null>(null);
+  // Only desktop browsers can record the screen from a web page. Phones (Android Chrome, iPhone Safari) can't.
+  const canRecordHere = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia && typeof MediaRecorder !== "undefined" &&
+    !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
   async function classify(blobs: Blob[], note = "") {
     candidates.forEach((c) => URL.revokeObjectURL(c.url));
@@ -114,7 +125,7 @@ export function ScreenImport({ onRead, onMessage }: { onRead: (extracted: any) =
     }
   }
 
-  async function pickVideo(file: File) {
+  async function pickVideo(file: Blob) {
     setBusy(true);
     onMessage("");
     try {
@@ -129,6 +140,31 @@ export function ScreenImport({ onRead, onMessage }: { onRead: (extracted: any) =
       setStatus(t("shot.video_failed"));
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Desktop only: record a screen, window or tab, then read its frames like an uploaded video. */
+  async function recordHere() {
+    if (recording) {
+      recorder.current?.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 5 }, audio: false });
+      const chunks: Blob[] = [];
+      const rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        setRecording(false);
+        pickVideo(new Blob(chunks, { type: rec.mimeType || "video/webm" }));
+      };
+      stream.getVideoTracks()[0].addEventListener("ended", () => rec.state !== "inactive" && rec.stop());
+      recorder.current = rec;
+      rec.start(1000);
+      setRecording(true);
+    } catch {
+      setStatus(t("shot.record_denied"));
     }
   }
 
@@ -166,11 +202,40 @@ export function ScreenImport({ onRead, onMessage }: { onRead: (extracted: any) =
           🖼️ {t("shot.recent")}
           <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => e.target.files && pickRecent(e.target.files)} />
         </label>
-        <label className="file">
+        <button type="button" className={`file ${guide ? "on" : ""}`} disabled={busy} onClick={() => setGuide(!guide)} aria-expanded={guide}>
           🎥 {t("shot.video")}
-          <input type="file" accept="video/*" hidden disabled={busy} onChange={(e) => e.target.files?.[0] && pickVideo(e.target.files[0])} />
-        </label>
+        </button>
       </div>
+      {guide && (
+        <div className="card stack rec-guide">
+          <ol>
+            <li>{t("shot.rec_step1")}</li>
+            <li>{t("shot.rec_step2")}</li>
+            <li>{t("shot.rec_step3")}</li>
+          </ol>
+          <label className="file primary">
+            📂 {t("shot.rec_pick")}
+            {/* No "capture" attribute: this opens the gallery/files, not the camera. */}
+            <input
+              type="file"
+              accept="video/mp4,video/quicktime,video/webm,video/3gpp,video/x-matroska,.mp4,.mov,.webm,.3gp,.mkv"
+              hidden
+              disabled={busy}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) pickVideo(f);
+              }}
+            />
+          </label>
+          <p className="hint">{t("shot.rec_camera_tip")}</p>
+          {canRecordHere && (
+            <button type="button" className={recording ? "danger" : ""} disabled={busy} onClick={recordHere}>
+              {recording ? `⏹ ${t("shot.rec_stop")}` : `⏺ ${t("shot.rec_here")}`}
+            </button>
+          )}
+        </div>
+      )}
       <p className="hint">{t("shot.hint2")}</p>
       {status && <p className="notice">{status}</p>}
       {candidates.length > 0 && (
